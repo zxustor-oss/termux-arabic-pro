@@ -15,4 +15,33 @@
         app:summary="@string/termux_terminal_view_preferences_summary"
         app:fragment="com.termux.app.fragments.settings.termux.TerminalViewPreferencesFragment"/>
 
+    <PreferenceCategory
+        app:key="background_persistence"
+        app:title="@string/termux_background_persistence_header">
+
+        <SwitchPreferenceCompat
+            app:key="restore_sessions_on_restart"
+            app:summaryOff="@string/termux_restore_sessions_off"
+            app:summaryOn="@string/termux_restore_sessions_on"
+            app:title="@string/termux_restore_sessions_title" />
+
+        <SwitchPreferenceCompat
+            app:key="auto_wakelock_enabled"
+            app:summaryOff="@string/termux_auto_wakelock_off"
+            app:summaryOn="@string/termux_auto_wakelock_on"
+            app:title="@string/termux_auto_wakelock_title" />
+
+        <Preference
+            app:key="battery_optimization"
+            app:persistent="false"
+            app:title="@string/termux_battery_optimization_title" />
+
+        <Preference
+            app:key="reinstall_eng_toolkit"
+            app:persistent="false"
+            app:summary="@string/termux_reinstall_toolkit_summary"
+            app:title="@string/termux_reinstall_toolkit_title" />
+
+    </PreferenceCategory>
+
 </PreferenceScreen>

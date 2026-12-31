@@ -258,4 +258,36 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
         SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_CRASH_REPORT_NOTIFICATIONS_ENABLED, value, false);
     }
 
+    public boolean shouldRestoreSessionsOnRestart() {
+        return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_RESTORE_SESSIONS_ON_RESTART, TERMUX_APP.DEFAULT_VALUE_RESTORE_SESSIONS_ON_RESTART);
+    }
+
+    public void setRestoreSessionsOnRestart(boolean value) {
+        SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_RESTORE_SESSIONS_ON_RESTART, value, false);
+    }
+
+    public boolean isAutoWakeLockEnabled() {
+        return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_AUTO_WAKELOCK_ENABLED, TERMUX_APP.DEFAULT_VALUE_AUTO_WAKELOCK_ENABLED);
+    }
+
+    public void setAutoWakeLockEnabled(boolean value) {
+        SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_AUTO_WAKELOCK_ENABLED, value, false);
+    }
+
+    public boolean wasWakeLockHeld() {
+        return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_WAKELOCK_HELD, TERMUX_APP.DEFAULT_VALUE_WAKELOCK_HELD);
+    }
+
+    public void setWakeLockHeld(boolean value) {
+        SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_WAKELOCK_HELD, value, false);
+    }
+
+    public boolean wasStartupPermissionsPrompted() {
+        return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_STARTUP_PERMISSIONS_PROMPTED, TERMUX_APP.DEFAULT_VALUE_STARTUP_PERMISSIONS_PROMPTED);
+    }
+
+    public void setStartupPermissionsPrompted(boolean value) {
+        SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_STARTUP_PERMISSIONS_PROMPTED, value, false);
+    }
+
 }

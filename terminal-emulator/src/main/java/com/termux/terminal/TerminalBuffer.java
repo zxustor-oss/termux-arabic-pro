@@ -114,6 +114,156 @@ public final class TerminalBuffer {
         return getSelectedText(0, -getActiveTranscriptRows(), mColumns, mScreenRows, true, true).trim();
     }
 
+    /**
+     * Export active scrollback and screen rows with ANSI SGR escape sequences so terminal state
+     * and colors can be restored accurately across process restarts.
+     */
+    public synchronized String getTranscriptWithAnsiEscapeSequences(int maxLines) {
+        if (maxLines <= 0) return "";
+        int minRow = -getActiveTranscriptRows();
+        int lastNonBlankRow = minRow - 1;
+        for (int row = mScreenRows - 1; row >= minRow; row--) {
+            TerminalRow line = mLines[externalToInternalRow(row)];
+            if (line != null && !line.isBlank()) {
+                lastNonBlankRow = row;
+                break;
+            }
+        }
+        if (lastNonBlankRow < minRow) return "";
+
+        int startRow = Math.max(minRow, lastNonBlankRow - maxLines + 1);
+        StringBuilder sb = new StringBuilder();
+        long prevStyle = TextStyle.NORMAL;
+
+        for (int row = startRow; row <= lastNonBlankRow; row++) {
+            TerminalRow lineObject = mLines[externalToInternalRow(row)];
+            boolean rowLineWrap = getLineWrap(row);
+            if (lineObject == null) {
+                if (prevStyle != TextStyle.NORMAL) {
+                    sb.append("\u001b[0m");
+                    prevStyle = TextStyle.NORMAL;
+                }
+                if (row < lastNonBlankRow) sb.append("\r\n");
+                continue;
+            }
+
+            final char[] line = lineObject.mText;
+            final int charsUsed = lineObject.getSpaceUsed();
+            int endCol = mColumns - 1;
+            if (!rowLineWrap) {
+                endCol = -1;
+                int charIdx = 0;
+                for (int col = 0; col < mColumns && charIdx < charsUsed; ) {
+                    char c = line[charIdx];
+                    boolean isHigh = Character.isHighSurrogate(c);
+                    int cp = isHigh && charIdx + 1 < charsUsed ? Character.toCodePoint(c, line[charIdx + 1]) : c;
+                    int w = Math.max(1, WcWidth.width(cp));
+                    long st = lineObject.getStyle(col);
+                    boolean isPlainSpace = (cp == ' ') && (st == TextStyle.NORMAL);
+                    if (!isPlainSpace) {
+                        endCol = col;
+                    }
+                    charIdx += isHigh ? 2 : 1;
+                    while (charIdx < charsUsed && WcWidth.width(line, charIdx) <= 0) {
+                        endCol = col;
+                        charIdx += Character.isHighSurrogate(line[charIdx]) ? 2 : 1;
+                    }
+                    col += w;
+                }
+            }
+
+            int charIdx = 0;
+            for (int col = 0; col <= endCol && col < mColumns && charIdx < charsUsed; ) {
+                char c = line[charIdx];
+                boolean isHigh = Character.isHighSurrogate(c);
+                int cp = isHigh && charIdx + 1 < charsUsed ? Character.toCodePoint(c, line[charIdx + 1]) : c;
+                int w = WcWidth.width(cp);
+                if (w < 1) w = 1;
+
+                long st = lineObject.getStyle(col);
+                if (TextStyle.isTerminalBitmap(st)) {
+                    if (prevStyle != TextStyle.NORMAL) {
+                        sb.append("\u001b[0m");
+                        prevStyle = TextStyle.NORMAL;
+                    }
+                    sb.append(' ');
+                    charIdx += isHigh ? 2 : 1;
+                    while (charIdx < charsUsed && WcWidth.width(line, charIdx) <= 0) {
+                        charIdx += Character.isHighSurrogate(line[charIdx]) ? 2 : 1;
+                    }
+                    col += w;
+                } else {
+                    if (st != prevStyle) {
+                        appendAnsiStyle(sb, st);
+                        prevStyle = st;
+                    }
+                    int startIdx = charIdx;
+                    charIdx += isHigh ? 2 : 1;
+                    while (charIdx < charsUsed && WcWidth.width(line, charIdx) <= 0) {
+                        charIdx += Character.isHighSurrogate(line[charIdx]) ? 2 : 1;
+                    }
+                    sb.append(line, startIdx, charIdx - startIdx);
+                    col += w;
+                }
+            }
+
+            if (!rowLineWrap && row < lastNonBlankRow) {
+                if (prevStyle != TextStyle.NORMAL) {
+                    sb.append("\u001b[0m");
+                    prevStyle = TextStyle.NORMAL;
+                }
+                sb.append("\r\n");
+            }
+        }
+
+        if (prevStyle != TextStyle.NORMAL) {
+            sb.append("\u001b[0m");
+        }
+        return sb.toString();
+    }
+
+    private static void appendAnsiStyle(StringBuilder sb, long style) {
+        sb.append("\u001b[0");
+        int effect = TextStyle.decodeEffect(style);
+        if ((effect & TextStyle.CHARACTER_ATTRIBUTE_BOLD) != 0) sb.append(";1");
+        if ((effect & TextStyle.CHARACTER_ATTRIBUTE_DIM) != 0) sb.append(";2");
+        if ((effect & TextStyle.CHARACTER_ATTRIBUTE_ITALIC) != 0) sb.append(";3");
+        if ((effect & TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE) != 0) sb.append(";4");
+        if ((effect & TextStyle.CHARACTER_ATTRIBUTE_BLINK) != 0) sb.append(";5");
+        if ((effect & TextStyle.CHARACTER_ATTRIBUTE_INVERSE) != 0) sb.append(";7");
+        if ((effect & TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE) != 0) sb.append(";8");
+        if ((effect & TextStyle.CHARACTER_ATTRIBUTE_STRIKETHROUGH) != 0) sb.append(";9");
+
+        int foreColor = TextStyle.decodeForeColor(style);
+        if ((foreColor & 0xff000000) == 0xff000000) {
+            sb.append(";38;2;")
+                .append((foreColor >> 16) & 0xff).append(';')
+                .append((foreColor >> 8) & 0xff).append(';')
+                .append(foreColor & 0xff);
+        } else if (foreColor >= 0 && foreColor < 8) {
+            sb.append(';').append(30 + foreColor);
+        } else if (foreColor >= 8 && foreColor < 16) {
+            sb.append(';').append(82 + foreColor);
+        } else if (foreColor >= 16 && foreColor < 256) {
+            sb.append(";38;5;").append(foreColor);
+        }
+
+        int backColor = TextStyle.decodeBackColor(style);
+        if ((backColor & 0xff000000) == 0xff000000) {
+            sb.append(";48;2;")
+                .append((backColor >> 16) & 0xff).append(';')
+                .append((backColor >> 8) & 0xff).append(';')
+                .append(backColor & 0xff);
+        } else if (backColor >= 0 && backColor < 8) {
+            sb.append(';').append(40 + backColor);
+        } else if (backColor >= 8 && backColor < 16) {
+            sb.append(';').append(92 + backColor);
+        } else if (backColor >= 16 && backColor < 256) {
+            sb.append(";48;5;").append(backColor);
+        }
+        sb.append('m');
+    }
+
     public String getSelectedText(int selX1, int selY1, int selX2, int selY2) {
         return getSelectedText(selX1, selY1, selX2, selY2, true);
     }

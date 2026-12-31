@@ -62,4 +62,18 @@ public class ScreenBufferTest extends TerminalTestCase {
 		assertEquals("", mTerminal.getScreen().getWordAtLocation(1, 2));
 		assertEquals("", mTerminal.getScreen().getWordAtLocation(2, 2));
 	}
+
+	public void testGetTranscriptWithAnsiEscapeSequences() throws Exception {
+		withTerminalSized(24, 5).enterString("\u001b[1;32muser@termux\u001b[0m:~\r\nمرحبا بالعالم\r\ncommand --flag");
+		String exported = mTerminal.getScreen().getTranscriptWithAnsiEscapeSequences(100);
+		assertTrue(exported.contains("user@termux"));
+		assertTrue(exported.contains("مرحبا بالعالم"));
+		assertTrue(exported.contains("command --flag"));
+		assertTrue(exported.contains("\u001b["));
+
+		byte[] bytes = exported.getBytes("UTF-8");
+		withTerminalSized(24, 5);
+		mTerminal.append(bytes, bytes.length);
+		assertEquals("user@termux:~\nمرحبا بالعالم\ncommand --flag", mTerminal.getScreen().getTranscriptText());
+	}
 }

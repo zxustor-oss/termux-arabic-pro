@@ -180,6 +180,30 @@ public final class TermuxPreferenceConstants {
         public static final String KEY_CRASH_REPORT_NOTIFICATIONS_ENABLED = "crash_report_notifications_enabled";
         public static final boolean DEFAULT_VALUE_CRASH_REPORT_NOTIFICATIONS_ENABLED = true;
 
+        /**
+         * Defines the key for whether terminal sessions and transcripts are automatically restored after process restart.
+         */
+        public static final String KEY_RESTORE_SESSIONS_ON_RESTART = "restore_sessions_on_restart";
+        public static final boolean DEFAULT_VALUE_RESTORE_SESSIONS_ON_RESTART = true;
+
+        /**
+         * Defines the key for whether WakeLock should be acquired automatically while sessions are active.
+         */
+        public static final String KEY_AUTO_WAKELOCK_ENABLED = "auto_wakelock_enabled";
+        public static final boolean DEFAULT_VALUE_AUTO_WAKELOCK_ENABLED = false;
+
+        /**
+         * Defines the key tracking whether WakeLock was held so it can be restored across service restarts.
+         */
+        public static final String KEY_WAKELOCK_HELD = "wakelock_held";
+        public static final boolean DEFAULT_VALUE_WAKELOCK_HELD = false;
+
+        /**
+         * Defines the key tracking whether the one-time background keep-alive permissions prompt was shown.
+         */
+        public static final String KEY_STARTUP_PERMISSIONS_PROMPTED = "startup_permissions_prompted";
+        public static final boolean DEFAULT_VALUE_STARTUP_PERMISSIONS_PROMPTED = false;
+
     }
 
 

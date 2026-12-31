@@ -235,4 +235,24 @@
     <!-- Donate Preference -->
     <string name="donate_preference_title">Donate</string>
 
+    <!-- Background Keep-Alive and Session Persistence -->
+    <string name="title_keep_alive_permission">Keep Terminal Running in Background</string>
+    <string name="msg_keep_alive_permission">To prevent Android from closing active terminal sessions or clearing commands when switching apps, allow unrestricted battery usage for &TERMUX_APP_NAME;.</string>
+    <string name="action_allow">Allow</string>
+    <string name="action_later">Later</string>
+
+    <string name="termux_background_persistence_header">Background &amp; Session Persistence</string>
+    <string name="termux_restore_sessions_title">Restore Previous Sessions</string>
+    <string name="termux_restore_sessions_on">Automatically restore open sessions, working directories, and screen output after process restart. (Default)</string>
+    <string name="termux_restore_sessions_off">Start a clean session on every cold launch.</string>
+    <string name="termux_auto_wakelock_title">Auto-Acquire WakeLock</string>
+    <string name="termux_auto_wakelock_on">Automatically hold CPU &amp; Wi-Fi WakeLock whenever terminal sessions are active.</string>
+    <string name="termux_auto_wakelock_off">Acquire WakeLock manually from notification when needed. (Default)</string>
+    <string name="termux_battery_optimization_title">Battery Optimization</string>
+    <string name="termux_battery_optimization_exempted">Unrestricted background execution is allowed.</string>
+    <string name="termux_battery_optimization_restricted">Battery optimization is active. Tap to allow unrestricted background execution.</string>
+    <string name="termux_reinstall_toolkit_title">Engineers Defensive &amp; Intel Toolkit</string>
+    <string name="termux_reinstall_toolkit_summary">Sync eng_hub.py and eng-hub command into ~/eng_workspace</string>
+    <string name="termux_reinstall_toolkit_done">Engineers Toolkit synced to ~/eng_workspace (run: eng-hub --help)</string>
+
 </resources>

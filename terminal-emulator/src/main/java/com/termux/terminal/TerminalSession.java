@@ -75,6 +75,7 @@ public final class TerminalSession extends TerminalOutput {
     private final String[] mArgs;
     private final String[] mEnv;
     private final Integer mTranscriptRows;
+    private byte[] mInitialTranscript;
 
 
     private static final String LOG_TAG = "TerminalSession";
@@ -86,6 +87,14 @@ public final class TerminalSession extends TerminalOutput {
         this.mEnv = env;
         this.mTranscriptRows = transcriptRows;
         this.mClient = client;
+    }
+
+    public synchronized void setInitialTranscript(byte[] initialTranscript) {
+        mInitialTranscript = initialTranscript;
+    }
+
+    public synchronized byte[] getInitialTranscript() {
+        return mInitialTranscript;
     }
 
     /**
@@ -122,6 +131,15 @@ public final class TerminalSession extends TerminalOutput {
      */
     public void initializeEmulator(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
         mEmulator = new TerminalEmulator(this, columns, rows, cellWidthPixels, cellHeightPixels, mTranscriptRows, mClient);
+
+        byte[] initialTranscript;
+        synchronized (this) {
+            initialTranscript = mInitialTranscript;
+            mInitialTranscript = null;
+        }
+        if (initialTranscript != null && initialTranscript.length > 0) {
+            mEmulator.append(initialTranscript, initialTranscript.length);
+        }
 
         int[] processId = new int[1];
         mTerminalFileDescriptor = JNI.createSubprocess(mShellPath, mCwd, mArgs, mEnv, processId, rows, columns, cellWidthPixels, cellHeightPixels);

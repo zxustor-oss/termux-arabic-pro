@@ -76,6 +76,16 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
     private final Handler mHandler = new Handler();
 
+    private static final long SAVE_STATE_INTERVAL_MS = 30_000L;
+
+    private final Runnable mSaveStateRunnable = new Runnable() {
+        @Override
+        public void run() {
+            saveSessionsState(null);
+            mHandler.postDelayed(this, SAVE_STATE_INTERVAL_MS);
+        }
+    };
+
 
     /** The full implementation of the {@link TerminalSessionClient} interface to be used by {@link TerminalSession}
      * that holds activity references for activity related functions.
@@ -117,9 +127,16 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
         mShellManager = TermuxShellManager.getShellManager();
 
+        TermuxAppSharedPreferences preferences = TermuxAppSharedPreferences.build(this);
+        if (preferences != null && (preferences.isAutoWakeLockEnabled() || preferences.wasWakeLockHeld())) {
+            acquireWakeLockInternal(false);
+        }
+
         runStartForeground();
 
         SystemEventReceiver.registerPackageUpdateEvents(this);
+
+        mHandler.postDelayed(mSaveStateRunnable, SAVE_STATE_INTERVAL_MS);
     }
 
     @SuppressLint("Wakelock")
@@ -166,8 +183,23 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     }
 
     @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        super.onTaskRemoved(rootIntent);
+        Logger.logDebug(LOG_TAG, "onTaskRemoved");
+        if (!mWantsToStop) {
+            saveSessionsState(null);
+        }
+    }
+
+    @Override
     public void onDestroy() {
         Logger.logVerbose(LOG_TAG, "onDestroy");
+
+        mHandler.removeCallbacks(mSaveStateRunnable);
+
+        if (!mWantsToStop) {
+            saveSessionsState(null);
+        }
 
         TermuxShellUtils.clearTermuxTMPDIR(true);
 
@@ -221,6 +253,12 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     /** Process action to stop service. */
     private void actionStopService() {
         mWantsToStop = true;
+        mHandler.removeCallbacks(mSaveStateRunnable);
+        TermuxSessionStateStore.clearSavedSessions(this);
+        TermuxAppSharedPreferences preferences = TermuxAppSharedPreferences.build(this);
+        if (preferences != null) {
+            preferences.setWakeLockHeld(false);
+        }
         killAllTermuxExecutionCommands();
         requestStopService();
     }
@@ -303,6 +341,11 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     /** Process action to acquire Power and Wi-Fi WakeLocks. */
     @SuppressLint({"WakelockTimeout", "BatteryLife"})
     private void actionAcquireWakeLock() {
+        acquireWakeLockInternal(true);
+    }
+
+    @SuppressLint({"WakelockTimeout", "BatteryLife"})
+    public synchronized void acquireWakeLockInternal(boolean requestBatteryOptimization) {
         if (mWakeLock != null) {
             Logger.logDebug(LOG_TAG, "Ignoring acquiring WakeLocks since they are already held");
             return;
@@ -319,18 +362,29 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         mWifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, TermuxConstants.TERMUX_APP_NAME.toLowerCase());
         mWifiLock.acquire();
 
-        if (!PermissionUtils.checkIfBatteryOptimizationsDisabled(this)) {
+        TermuxAppSharedPreferences preferences = TermuxAppSharedPreferences.build(this);
+        if (preferences != null) {
+            preferences.setWakeLockHeld(true);
+        }
+
+        if (requestBatteryOptimization && !PermissionUtils.checkIfBatteryOptimizationsDisabled(this)) {
             PermissionUtils.requestDisableBatteryOptimizations(this);
         }
 
         updateNotification();
 
         Logger.logDebug(LOG_TAG, "WakeLocks acquired successfully");
-
     }
 
     /** Process action to release Power and Wi-Fi WakeLocks. */
-    private void actionReleaseWakeLock(boolean updateNotification) {
+    public synchronized void actionReleaseWakeLock(boolean updateNotification) {
+        if (updateNotification) {
+            TermuxAppSharedPreferences preferences = TermuxAppSharedPreferences.build(this);
+            if (preferences != null) {
+                preferences.setWakeLockHeld(false);
+            }
+        }
+
         if (mWakeLock == null && mWifiLock == null) {
             Logger.logDebug(LOG_TAG, "Ignoring releasing WakeLocks since none are already held");
             return;
@@ -352,6 +406,22 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             updateNotification();
 
         Logger.logDebug(LOG_TAG, "WakeLocks released successfully");
+    }
+
+    public synchronized void saveSessionsState(@Nullable TerminalSession currentSession) {
+        if (mShellManager == null || mShellManager.mTermuxSessions.isEmpty()) return;
+        TermuxAppSharedPreferences preferences = TermuxAppSharedPreferences.build(this);
+        if (preferences != null && !preferences.shouldRestoreSessionsOnRestart()) return;
+
+        TerminalSession active = currentSession;
+        if (active == null && mTermuxTerminalSessionActivityClient != null) {
+            active = mTermuxTerminalSessionActivityClient.getCurrentStoredSessionOrLast();
+        }
+        if (active == null && preferences != null) {
+            String handle = preferences.getCurrentSession();
+            if (handle != null) active = getTerminalSessionForHandle(handle);
+        }
+        TermuxSessionStateStore.saveSessions(this, mShellManager.mTermuxSessions, active);
     }
 
     /** Process {@link TERMUX_SERVICE#ACTION_SERVICE_EXECUTE} intent to execute a shell command in
@@ -782,9 +852,14 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     private Notification buildNotification() {
         Resources res = getResources();
 
+        int pendingIntentFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            pendingIntentFlags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+
         // Set pending intent to be launched when notification is clicked
         Intent notificationIntent = TermuxActivity.newInstance(this);
-        PendingIntent contentIntent = PendingIntent.getActivity(this, 0, notificationIntent, 0);
+        PendingIntent contentIntent = PendingIntent.getActivity(this, 0, notificationIntent, pendingIntentFlags);
 
 
         // Set notification text
@@ -827,7 +902,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
         // Set Exit button action
         Intent exitIntent = new Intent(this, TermuxService.class).setAction(TERMUX_SERVICE.ACTION_STOP_SERVICE);
-        builder.addAction(android.R.drawable.ic_delete, res.getString(R.string.notification_action_exit), PendingIntent.getService(this, 0, exitIntent, 0));
+        builder.addAction(android.R.drawable.ic_delete, res.getString(R.string.notification_action_exit), PendingIntent.getService(this, 1, exitIntent, pendingIntentFlags));
 
 
         // Set Wakelock button actions
@@ -835,7 +910,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         Intent toggleWakeLockIntent = new Intent(this, TermuxService.class).setAction(newWakeAction);
         String actionTitle = res.getString(wakeLockHeld ? R.string.notification_action_wake_unlock : R.string.notification_action_wake_lock);
         int actionIcon = wakeLockHeld ? android.R.drawable.ic_lock_idle_lock : android.R.drawable.ic_lock_lock;
-        builder.addAction(actionIcon, actionTitle, PendingIntent.getService(this, 0, toggleWakeLockIntent, 0));
+        builder.addAction(actionIcon, actionTitle, PendingIntent.getService(this, 2, toggleWakeLockIntent, pendingIntentFlags));
 
 
         return builder.build();

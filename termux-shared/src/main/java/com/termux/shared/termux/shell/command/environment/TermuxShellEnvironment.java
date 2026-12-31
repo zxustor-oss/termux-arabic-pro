@@ -81,6 +81,12 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
         // If failsafe is not enabled, then we keep default PATH and TMPDIR so that system binaries can be used
         if (!isFailSafe) {
             environment.put(ENV_TMPDIR, TermuxConstants.TERMUX_TMP_PREFIX_DIR_PATH);
+            if (!environment.containsKey("HISTSIZE"))
+                environment.put("HISTSIZE", "5000");
+            if (!environment.containsKey("HISTFILESIZE"))
+                environment.put("HISTFILESIZE", "10000");
+            if (!environment.containsKey("PROMPT_COMMAND"))
+                environment.put("PROMPT_COMMAND", "history -a");
             if (TermuxBootstrap.isAppPackageVariantAPTAndroid5()) {
                 // Termux in android 5/6 era shipped busybox binaries in applets directory
                 environment.put(ENV_PATH, TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + ":" + TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/applets");

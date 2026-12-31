@@ -27,7 +27,9 @@ import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.zip.ZipEntry;
@@ -57,7 +59,7 @@ import static com.termux.shared.termux.TermuxConstants.TERMUX_STAGING_PREFIX_DIR
  * <p/>
  * (5.2) For every other zip entry, extract it into $STAGING_PREFIX and set execute permissions if necessary.
  */
-final class TermuxInstaller {
+public final class TermuxInstaller {
 
     private static final String LOG_TAG = "TermuxInstaller";
 
@@ -107,6 +109,7 @@ final class TermuxInstaller {
             if (TermuxFileUtils.isTermuxPrefixDirectoryEmpty()) {
                 Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" exists but is empty or only contains specific unimportant files.");
             } else {
+                installEngToolkitIfNeededAsync(activity.getApplicationContext());
                 whenDone.run();
                 return;
             }
@@ -220,6 +223,8 @@ final class TermuxInstaller {
 
                     // Recreate env file since termux prefix was wiped earlier
                     TermuxShellEnvironment.writeEnvironmentToFile(activity);
+
+                    installEngToolkitIfNeeded(activity.getApplicationContext());
 
                     activity.runOnUiThread(whenDone);
 
@@ -369,6 +374,55 @@ final class TermuxInstaller {
                 }
             }
         }.start();
+    }
+
+    public static void installEngToolkitIfNeededAsync(final Context context) {
+        new Thread(() -> installEngToolkitIfNeeded(context), "EngToolkitInstaller").start();
+    }
+
+    public static synchronized void installEngToolkitIfNeeded(final Context context) {
+        try {
+            File workspaceDir = new File(TermuxConstants.TERMUX_HOME_DIR_PATH, "eng_workspace");
+            String[] subdirs = {"entities", "domains", "organizations", "infrastructure", "evidence", "reports", "exports"};
+            if (!workspaceDir.exists() && !workspaceDir.mkdirs()) return;
+            for (String sub : subdirs) {
+                File d = new File(workspaceDir, sub);
+                if (!d.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    d.mkdirs();
+                }
+            }
+
+            String[] assetFiles = {"eng_hub.py", "setup_eng_toolkit.sh"};
+            byte[] buf = new byte[8192];
+            for (String name : assetFiles) {
+                File target = new File(workspaceDir, name);
+                try (InputStream in = context.getAssets().open("eng_toolkit/" + name);
+                     FileOutputStream out = new FileOutputStream(target)) {
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        out.write(buf, 0, n);
+                    }
+                }
+                //noinspection OctalInteger
+                Os.chmod(target.getAbsolutePath(), 0700);
+            }
+
+            File prefixBinDir = new File(TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH);
+            if (prefixBinDir.isDirectory()) {
+                File wrapper = new File(prefixBinDir, "eng-hub");
+                String script = "#!/data/data/com.termux/files/usr/bin/sh\n"
+                    + "export PYTHONUTF8=1\n"
+                    + "exec python3 \"$HOME/eng_workspace/eng_hub.py\" \"$@\"\n";
+                try (FileOutputStream out = new FileOutputStream(wrapper)) {
+                    out.write(script.getBytes(StandardCharsets.UTF_8));
+                }
+                //noinspection OctalInteger
+                Os.chmod(wrapper.getAbsolutePath(), 0700);
+            }
+        } catch (Exception e) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Failed to install eng_toolkit assets", e);
+        }
     }
 
     private static Error ensureDirectoryExists(File directory) {

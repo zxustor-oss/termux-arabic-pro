@@ -9,7 +9,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.ServiceConnection;
+import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.view.ContextMenu;
@@ -51,6 +53,7 @@ import com.termux.shared.termux.interact.TextInputDialogUtils;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.TermuxUtils;
 import com.termux.shared.termux.settings.properties.TermuxAppSharedProperties;
+import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
 import com.termux.shared.termux.theme.TermuxThemeUtils;
 import com.termux.shared.theme.NightMode;
 import com.termux.shared.view.ViewUtils;
@@ -62,9 +65,11 @@ import com.termux.view.TerminalViewClient;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.viewpager.widget.ViewPager;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 /**
@@ -191,6 +196,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
     private static final String ARG_TERMINAL_TOOLBAR_TEXT_INPUT = "terminal_toolbar_text_input";
     private static final String ARG_ACTIVITY_RECREATED = "activity_recreated";
+    private static final int REQUEST_POST_NOTIFICATIONS = 1001;
 
     private static final String LOG_TAG = "TermuxActivity";
 
@@ -258,7 +264,11 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         try {
             // Start the {@link TermuxService} and make it run regardless of who is bound to it
             Intent serviceIntent = new Intent(this, TermuxService.class);
-            startService(serviceIntent);
+            try {
+                startService(serviceIntent);
+            } catch (IllegalStateException e) {
+                ContextCompat.startForegroundService(this, serviceIntent);
+            }
 
             // Attempt to bind to the service, this will call the {@link #onServiceConnected(ComponentName, IBinder)}
             // callback if it succeeds.
@@ -277,6 +287,18 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         // Send the {@link TermuxConstants#BROADCAST_TERMUX_OPENED} broadcast to notify apps that Termux
         // app has been opened.
         TermuxUtils.sendTermuxOpenedBroadcast(this);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+
+        if (mTermuxService != null && !mTermuxService.isTermuxSessionsEmpty()
+            && intent != null && Intent.ACTION_RUN.equals(intent.getAction())) {
+            boolean isFailSafe = intent.getBooleanExtra(TERMUX_ACTIVITY.EXTRA_FAILSAFE_SESSION, false);
+            mTermuxTerminalSessionActivityClient.addNewSession(isFailSafe, null);
+        }
     }
 
     @Override
@@ -335,6 +357,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mTermuxTerminalSessionActivityClient != null)
             mTermuxTerminalSessionActivityClient.onStop();
 
+        if (mTermuxService != null && !mTermuxService.wantsToStop())
+            mTermuxService.saveSessionsState(getCurrentSession());
+
         if (mTermuxTerminalViewClient != null)
             mTermuxTerminalViewClient.onStop();
 
@@ -353,6 +378,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mIsInvalidState) return;
 
         if (mTermuxService != null) {
+            if (!mTermuxService.wantsToStop()) {
+                mTermuxService.saveSessionsState(getCurrentSession());
+            }
             // Do not leave service and session clients with references to activity.
             mTermuxService.unsetTermuxTerminalSessionClient();
             mTermuxService = null;
@@ -370,6 +398,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         Logger.logVerbose(LOG_TAG, "onSaveInstanceState");
 
         super.onSaveInstanceState(savedInstanceState);
+        if (mTermuxService != null && !mTermuxService.wantsToStop()) {
+            mTermuxService.saveSessionsState(getCurrentSession());
+        }
         saveTerminalToolbarTextInput(savedInstanceState);
         savedInstanceState.putBoolean(ARG_ACTIVITY_RECREATED, true);
     }
@@ -399,11 +430,49 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 TermuxInstaller.setupBootstrapIfNeeded(TermuxActivity.this, () -> {
                     if (mTermuxService == null) return; // Activity might have been destroyed.
                     try {
-                        boolean launchFailsafe = false;
-                        if (intent != null && intent.getExtras() != null) {
-                            launchFailsafe = intent.getExtras().getBoolean(TERMUX_ACTIVITY.EXTRA_FAILSAFE_SESSION, false);
+                        TermuxSessionStateStore.SavedState savedState =
+                            (mPreferences == null || mPreferences.shouldRestoreSessionsOnRestart())
+                                ? TermuxSessionStateStore.loadSavedSessions(TermuxActivity.this)
+                                : null;
+                        if (savedState != null && !savedState.sessions.isEmpty()) {
+                            TerminalSession activeSessionToSelect = null;
+                            byte[] restoreMarker = "\r\n\u001b[2m--- [Session restored | تم استعادة الجلسة] ---\u001b[0m\r\n"
+                                .getBytes(StandardCharsets.UTF_8);
+                            for (int i = 0; i < savedState.sessions.size(); i++) {
+                                TermuxSessionStateStore.SavedSession savedSession = savedState.sessions.get(i);
+                                TermuxSession restored = mTermuxService.createTermuxSession(
+                                    null, null, null, savedSession.workingDirectory,
+                                    savedSession.isFailsafe, savedSession.sessionName);
+                                if (restored != null) {
+                                    TerminalSession terminalSession = restored.getTerminalSession();
+                                    if (savedSession.transcriptBytes != null && savedSession.transcriptBytes.length > 0) {
+                                        byte[] combined = new byte[savedSession.transcriptBytes.length + restoreMarker.length];
+                                        System.arraycopy(savedSession.transcriptBytes, 0, combined, 0, savedSession.transcriptBytes.length);
+                                        System.arraycopy(restoreMarker, 0, combined, savedSession.transcriptBytes.length, restoreMarker.length);
+                                        terminalSession.setInitialTranscript(combined);
+                                    }
+                                    if (i == savedState.currentIndex || activeSessionToSelect == null) {
+                                        activeSessionToSelect = terminalSession;
+                                    }
+                                }
+                            }
+                            if (activeSessionToSelect != null) {
+                                mTermuxTerminalSessionActivityClient.setCurrentSession(activeSessionToSelect);
+                            } else {
+                                mTermuxTerminalSessionActivityClient.addNewSession(false, null);
+                            }
+                            if (intent != null && Intent.ACTION_RUN.equals(intent.getAction())) {
+                                boolean launchFailsafe = intent.getBooleanExtra(TERMUX_ACTIVITY.EXTRA_FAILSAFE_SESSION, false);
+                                mTermuxTerminalSessionActivityClient.addNewSession(launchFailsafe, null);
+                            }
+                        } else {
+                            boolean launchFailsafe = false;
+                            if (intent != null && intent.getExtras() != null) {
+                                launchFailsafe = intent.getExtras().getBoolean(TERMUX_ACTIVITY.EXTRA_FAILSAFE_SESSION, false);
+                            }
+                            mTermuxTerminalSessionActivityClient.addNewSession(launchFailsafe, null);
                         }
-                        mTermuxTerminalSessionActivityClient.addNewSession(launchFailsafe, null);
+                        maybePromptKeepAlivePermissions();
                     } catch (WindowManager.BadTokenException e) {
                         // Activity finished - ignore.
                     }
@@ -423,10 +492,32 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             } else {
                 mTermuxTerminalSessionActivityClient.setCurrentSession(mTermuxTerminalSessionActivityClient.getCurrentStoredSessionOrLast());
             }
+            maybePromptKeepAlivePermissions();
         }
 
         // Update the {@link TerminalSession} and {@link TerminalEmulator} clients.
         mTermuxService.setTermuxTerminalSessionClient(mTermuxTerminalSessionActivityClient);
+    }
+
+    private void maybePromptKeepAlivePermissions() {
+        if (!mIsVisible || isFinishing() || mPreferences == null) return;
+        if (mPreferences.wasStartupPermissionsPrompted()) return;
+        mPreferences.setStartupPermissionsPrompted(true);
+
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (ContextCompat.checkSelfPermission(this, "android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQUEST_POST_NOTIFICATIONS);
+            }
+        }
+
+        if (!PermissionUtils.checkIfBatteryOptimizationsDisabled(this)) {
+            new AlertDialog.Builder(this)
+                .setTitle(R.string.title_keep_alive_permission)
+                .setMessage(R.string.msg_keep_alive_permission)
+                .setPositiveButton(R.string.action_allow, (dialog, which) -> PermissionUtils.requestDisableBatteryOptimizations(TermuxActivity.this))
+                .setNegativeButton(R.string.action_later, null)
+                .show();
+        }
     }
 
     @Override
